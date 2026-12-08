@@ -1780,9 +1780,9 @@ export const en = {
     "Usually you changed them after deploying. Each keeps its current value unless you choose the template's.",
   "plan.fieldNow": (value: string) => `Now: ${value}`,
   "plan.fieldTemplate": (value: string) => `Template: ${value}`,
-  "plan.fieldSetBy": (manager: string) => `Set by ${manager}`,
-  "plan.fieldKept": "Keeps the current value",
-  "plan.fieldTaken": "Uses the template's value",
+  "plan.fieldKept": (manager: string) => `Set by ${manager}. The upgrade keeps this value.`,
+  "plan.fieldTaken": (manager: string) =>
+    `Set by ${manager}. The upgrade uses the template's value.`,
   "plan.useTemplate": "Use the template's value",
   "plan.keepCurrent": "Keep the current value",
   "plan.useTemplateAll": "Use the template's values for all",

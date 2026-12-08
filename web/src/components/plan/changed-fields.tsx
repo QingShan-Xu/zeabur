@@ -56,9 +56,9 @@ export function ChangedFields({
                 </p>
               ) : null}
               <p className="type-meta text-muted-foreground">
-                {t("plan.fieldSetBy", field.conflict.manager)}
-                {t("common.sep")}
-                {field.taken ? t("plan.fieldTaken") : t("plan.fieldKept")}
+                {field.taken
+                  ? t("plan.fieldTaken", field.conflict.manager)
+                  : t("plan.fieldKept", field.conflict.manager)}
               </p>
             </div>
             <Button variant="outline" size="xs" onClick={() => toggle(field)}>
