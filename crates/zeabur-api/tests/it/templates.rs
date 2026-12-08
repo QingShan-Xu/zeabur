@@ -603,7 +603,11 @@ mod tests {
             .iter()
             .find(|o| o["target"]["kind"] == "Deployment")
             .unwrap();
-        assert_eq!(object["write"]["take"], json!([".spec.replicas"]), "{object}");
+        assert_eq!(
+            object["write"]["take"],
+            json!([".spec.replicas"]),
+            "{object}"
+        );
         assert_eq!(replicas(&cluster).await, json!(1));
     }
 

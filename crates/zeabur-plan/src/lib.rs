@@ -55,11 +55,10 @@ pub use change::{
     AddDomainChange, BasicAuthUser, BuildMethod, BuildOptionsChange, CertificateChange,
     CertificateSource, Change, ChangeReads, ConnectionRef, CopyS3KeysChange, DataEdit, DataKind,
     EgressLimitChange, EnvImportChange, ErrorPageHtml, FILLED_AT_APPLY, FieldConflict,
-    FieldManager, FieldOwners, Fill,
-    GatewayParent, HttpOnlyReason, IpAllowChange, KeptReason, LabelVolumeChange, NameValue,
-    ObjectName, Plan, PlanClass, PlanRequest, PlannedObject, ProbeKind, PublicPortChange, Random,
-    RandomEncoding, RouteKind, RouteRef, S3Keys, ServiceSize, TakeOver, Target, TemplateChange,
-    TemplateUpgrade, Update, Warning, Write,
+    FieldManager, FieldOwners, Fill, GatewayParent, HttpOnlyReason, IpAllowChange, KeptReason,
+    LabelVolumeChange, NameValue, ObjectName, Plan, PlanClass, PlanRequest, PlannedObject,
+    ProbeKind, PublicPortChange, Random, RandomEncoding, RouteKind, RouteRef, S3Keys, ServiceSize,
+    TakeOver, Target, TemplateChange, TemplateUpgrade, Update, Warning, Write,
 };
 pub use checks::{AccessMode, ProbeHandler, ProbeRequest, ResourceRef, VolumeRequest};
 pub use create::{ServedKind, create_order, created_object, resolve};

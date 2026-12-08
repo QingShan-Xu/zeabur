@@ -141,7 +141,15 @@ impl ClusterWrite {
         reason = "a plan write carries the raw object of any kind"
     )]
     pub fn create(target: WriteTarget, body: Value, shown: &Value) -> Self {
-        Self::new(target, Write::Create { body, field_manager: FieldManager::Zeabur }, None, Some(shown))
+        Self::new(
+            target,
+            Write::Create {
+                body,
+                field_manager: FieldManager::Zeabur,
+            },
+            None,
+            Some(shown),
+        )
     }
 
     /// A deletion of `target`, made only if it still has `meta`'s uid and resourceVersion.

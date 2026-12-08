@@ -14,12 +14,14 @@
 //! [ssa-conflicts]: https://kubernetes.io/docs/reference/using-api/server-side-apply/#conflicts
 //! [ssa-removal]: https://kubernetes.io/docs/reference/using-api/server-side-apply/#field-management
 
-use std::collections::BTreeMap;
-
-#[expect(
+#![expect(
     clippy::disallowed_types,
+    clippy::disallowed_methods,
     reason = "templates render objects of any kind"
 )]
+
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 use zeabur_catalog::{Catalog, RenderOptions, Template};
 use zeabur_core::problem::{Kind, Problem};
@@ -110,10 +112,6 @@ pub(super) async fn compute(
 
 /// The planned apply of `body` to `target`, which is `found` now: the fields `upgrade` does not
 /// take over are left out, and the write is forced when it takes any.
-#[expect(
-    clippy::disallowed_types,
-    reason = "templates render objects of any kind"
-)]
 async fn plan_object(
     cluster: &dyn Cluster,
     upgrade: &TemplateUpgrade,
@@ -123,7 +121,8 @@ async fn plan_object(
     fill: Option<Fill>,
 ) -> Result<PlannedObject, ApiError> {
     let conflicts = if found.is_some() {
-        let object: DynamicObject = serde_json::from_value(body.clone()).map_err(internal)?;
+        let object: DynamicObject =
+            serde_json::from_value(body.clone()).map_err(|e| internal(&e))?;
         conflicts(
             cluster,
             &target,
@@ -155,7 +154,7 @@ async fn plan_object(
     }
     let after = dry_run(cluster, &target, &body, !take.is_empty()).await?;
     let before = found
-        .map(|f| serde_json::to_value(f).map_err(internal))
+        .map(|f| serde_json::to_value(f).map_err(|e| internal(&e)))
         .transpose()?;
     Ok(zeabur_plan::applied(
         Target {
@@ -177,10 +176,6 @@ async fn plan_object(
 }
 
 /// The object as the apply of `body` as `zeabur-catalog` would leave it, from its dry run.
-#[expect(
-    clippy::disallowed_types,
-    reason = "templates render objects of any kind"
-)]
 async fn dry_run(
     cluster: &dyn Cluster,
     target: &ObjectTarget,
@@ -205,10 +200,6 @@ async fn dry_run(
 
 /// The apply of a generated Secret: its labels and annotations, and a stand-in for each key of
 /// `missing`, which the apply fills in.
-#[expect(
-    clippy::disallowed_types,
-    reason = "templates render objects of any kind"
-)]
 fn generated_secret(
     template: &Template,
     options: &RenderOptions<'_>,
@@ -243,7 +234,7 @@ fn holds_key(found: Option<&DynamicObject>, key: &str) -> bool {
         .is_some()
 }
 
-fn random(how: zeabur_catalog::Generated) -> Random {
+const fn random(how: zeabur_catalog::Generated) -> Random {
     Random {
         bytes: how.bytes,
         encoding: match how.encoding {
@@ -281,18 +272,16 @@ fn target_of(
     }
 }
 
-async fn read(cluster: &dyn Cluster, target: &ObjectTarget) -> Result<Option<DynamicObject>, ApiError> {
+async fn read(
+    cluster: &dyn Cluster,
+    target: &ObjectTarget,
+) -> Result<Option<DynamicObject>, ApiError> {
     cluster
         .find_object(&target.resource(), target.namespace(), &target.name)
         .await
         .map_err(|e| ApiError::from(e.into_problem(&format!("{} {}", target.kind, target.name))))
 }
 
-#[expect(
-    clippy::disallowed_types,
-    clippy::disallowed_methods,
-    reason = "templates render objects of any kind"
-)]
 fn text(object: &Value, pointer: &str) -> String {
     object
         .pointer(pointer)
@@ -301,6 +290,6 @@ fn text(object: &Value, pointer: &str) -> String {
         .to_owned()
 }
 
-fn internal(e: serde_json::Error) -> ApiError {
+fn internal(e: &serde_json::Error) -> ApiError {
     ApiError::from(Problem::new(Kind::Internal, e.to_string()))
 }

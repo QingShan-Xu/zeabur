@@ -72,8 +72,8 @@ use zeabur_kube::k8s_openapi::api::storage::v1::StorageClass;
 use zeabur_kube::k8s_openapi::jiff::Timestamp;
 use zeabur_kube::{Cluster, ClusterExt as _, ObjectTarget, WriteRequest};
 use zeabur_plan::{
-    Change, ChangeReads, ClusterFacts, ErrorKind, FieldManager, Fill, Input, Plan, PlanClass, PlanError,
-    PlanRequest, PlanSettings, Random, RandomEncoding, Reads, Target, Write, class_of,
+    Change, ChangeReads, ClusterFacts, ErrorKind, FieldManager, Fill, Input, Plan, PlanClass,
+    PlanError, PlanRequest, PlanSettings, Random, RandomEncoding, Reads, Target, Write, class_of,
 };
 
 use crate::cluster::s3_destinations;
@@ -352,6 +352,10 @@ fn ready_pods(snapshot: &zeabur_graph::Snapshot, request: &PlanRequest) -> Ready
 /// [`compute`], or [`terminal::compute`] for a terminal's change. `now` is when the plan was
 /// made; `read_at` is the server's clock as the cluster is read. Only [`compute`] reads ready
 /// pods: the other plans restart nothing.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one per part of the request and of the server"
+)]
 async fn compute_any(
     planner: &terminal::Planner<'_>,
     cluster: &dyn Cluster,
@@ -695,6 +699,10 @@ fn out_of_scope(
 /// # Errors
 ///
 /// `409` naming the fields; what kube-apiserver answers the dry run.
+#[expect(
+    clippy::disallowed_types,
+    reason = "a reviewed apply holds an object of any kind"
+)]
 async fn check_takes(
     cluster: &dyn Cluster,
     project: &str,

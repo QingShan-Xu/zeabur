@@ -859,6 +859,7 @@ fn render_file(
 /// Adds `annotations` to `object`'s `metadata.annotations`.
 #[expect(
     clippy::disallowed_types,
+    clippy::disallowed_methods,
     reason = "templates render objects of any kind"
 )]
 pub fn annotate(object: &mut Value, annotations: &BTreeMap<String, String>) {

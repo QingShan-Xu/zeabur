@@ -199,7 +199,15 @@ impl Computed {
         let after_yaml = yaml(&body);
         self.writes.push(ClusterWrite {
             after_yaml,
-            ..ClusterWrite::new(target, Write::Create { body, field_manager: zeabur_plan::FieldManager::Zeabur }, None, None)
+            ..ClusterWrite::new(
+                target,
+                Write::Create {
+                    body,
+                    field_manager: zeabur_plan::FieldManager::Zeabur,
+                },
+                None,
+                None,
+            )
         });
     }
 

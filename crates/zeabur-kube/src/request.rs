@@ -3,9 +3,9 @@
 //! ships the fix, this module calls kube-rs and its callers do not change.
 //!
 //! - **Query.** Creations and patches name `fieldManager=zeabur`, or the manager the write names
-//!   [k8s-field-manager], and ask for
-//!   `fieldValidation=Strict` [k8s-validation]; a dry run adds `dryRun=All` [k8s-dry-run]. A
-//!   deletion writes no fields: its dry run goes in its body ([`delete_params`]).
+//!   [k8s-field-manager], and ask for `fieldValidation=Strict` [k8s-validation]; a dry run adds
+//!   `dryRun=All` [k8s-dry-run]. A deletion writes no fields: its dry run goes in its body
+//!   ([`delete_params`]).
 //! - **Send.** [`send`] goes through `Client::send` and reads the `Warning` headers of the answer.
 //!
 //! kubeconfig, authentication, TLS, discovery, the exec WebSocket and kube-runtime stay on kube-rs,

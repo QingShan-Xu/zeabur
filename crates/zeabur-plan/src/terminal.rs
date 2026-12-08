@@ -766,7 +766,10 @@ pub fn tools_pod_with(request: &ToolsPod<'_>, conventions: &Conventions) -> Plan
             changes: diff(None, &body),
             owners: Vec::new(),
             resource_version: None,
-            write: Write::Create { body: body.clone(), field_manager: FieldManager::Zeabur },
+            write: Write::Create {
+                body: body.clone(),
+                field_manager: FieldManager::Zeabur,
+            },
             change: None,
             warnings: Vec::new(),
             raw_after: body,

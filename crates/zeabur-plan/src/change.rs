@@ -1452,13 +1452,19 @@ impl FieldManager {
 
     /// Whether it is [`FieldManager::Zeabur`], which a write leaves out.
     #[must_use]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde's skip_serializing_if passes a reference"
+    )]
     pub const fn is_zeabur(&self) -> bool {
         matches!(self, Self::Zeabur)
     }
 }
 
 /// How a planned write changes its object: a new object is created whole, an existing one is
-/// patched or deleted. Creations and patches go as the field manager `zeabur`, unless a create or
+/// patched or deleted.
+///
+/// Creations and patches go as the field manager `zeabur`, unless a create or
 /// an apply names another.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

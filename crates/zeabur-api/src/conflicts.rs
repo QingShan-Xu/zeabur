@@ -17,9 +17,9 @@ use zeabur_plan::{FieldConflict, TakeOver};
 use crate::error::ApiError;
 
 /// The fields of `found` that another manager owns with another value than `body`, from a dry
-/// run of an apply as `field_manager` that is not forced: kube-apiserver refuses it with `409 Conflict` and a
-/// `FieldManagerConflict` cause for each field [k8s-conflict-error]. None when the dry run
-/// passes or fails for another reason, which the apply's own dry run reports.
+/// run of an apply as `field_manager` that is not forced: kube-apiserver refuses it with `409
+/// Conflict` and a `FieldManagerConflict` cause for each field [k8s-conflict-error]. None when the
+/// dry run passes or fails for another reason, which the apply's own dry run reports.
 ///
 /// [k8s-conflict-error]: https://github.com/kubernetes/kubernetes/blob/master/staging/src/k8s.io/apimachinery/pkg/util/managedfields/internal/conflict.go
 #[expect(
@@ -109,7 +109,6 @@ fn conflict_manager(message: &str) -> Option<String> {
 /// [smd-path]: https://github.com/kubernetes-sigs/structured-merge-diff/blob/master/fieldpath/element.go
 #[expect(
     clippy::disallowed_types,
-    clippy::disallowed_methods,
     reason = "a conflict names a field path into an object of any kind"
 )]
 pub(crate) fn field_value<'a>(object: &'a Value, field: &str) -> Option<&'a Value> {
@@ -150,7 +149,7 @@ pub(crate) fn remove_field(object: &mut Value, field: &str) -> Option<()> {
         let emptied = match child {
             Value::Object(o) => o.is_empty(),
             Value::Array(a) => a.is_empty(),
-            _ => false,
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => false,
         };
         if emptied {
             map.remove(&name);
@@ -242,7 +241,11 @@ fn split_keys(selector: &str) -> Option<Vec<(&str, Value)>> {
 }
 
 /// The request takes over every field of `conflicts` on `target`.
-pub(crate) fn takes_over(taken: &[TakeOver], target: &ObjectTarget, conflicts: &[FieldConflict]) -> bool {
+pub(crate) fn takes_over(
+    taken: &[TakeOver],
+    target: &ObjectTarget,
+    conflicts: &[FieldConflict],
+) -> bool {
     taken
         .iter()
         .filter(|t| {
@@ -328,7 +331,10 @@ mod tests {
         });
         let at = ".spec.containers[name=\"web\"].resources.limits.memory";
         assert_eq!(remove_field(&mut object, at), Some(()));
-        assert_eq!(remove_field(&mut object, ".metadata.labels.app.kubernetes.io/name"), Some(()));
+        assert_eq!(
+            remove_field(&mut object, ".metadata.labels.app.kubernetes.io/name"),
+            Some(())
+        );
         assert_eq!(
             object,
             json!({"spec": {"containers": [{"name": "web", "image": "nginx"}]}})

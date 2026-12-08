@@ -16,11 +16,11 @@
 //!   stays until what it owns is gone; and `preconditions` on its `uid` and `resourceVersion`, so
 //!   an object changed or replaced since it was read is refused with `409 Conflict` instead of
 //!   deleted.
-//! - Creations and patches name `fieldManager=zeabur`, or the manager the write names, so `managedFields` records Zeabur as the one
-//!   who changed those fields [k8s-field-manager], and ask for `fieldValidation=Strict`: a field
-//!   the object's schema does not know fails the request instead of being dropped silently
-//!   [k8s-validation]. A dry run adds `dryRun=All`, which runs validation and admission without
-//!   persisting [k8s-dry-run].
+//! - Creations and patches name `fieldManager=zeabur`, or the manager the write names, so
+//!   `managedFields` records Zeabur as the one who changed those fields [k8s-field-manager], and
+//!   ask for `fieldValidation=Strict`: a field the object's schema does not know fails the request
+//!   instead of being dropped silently [k8s-validation]. A dry run adds `dryRun=All`, which runs
+//!   validation and admission without persisting [k8s-dry-run].
 //!
 //! [rfc6902]: https://www.rfc-editor.org/rfc/rfc6902
 //! [k8s-ephemeral]: https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-v1/#update-ephemeralcontainers-of-the-specified-pod
@@ -113,7 +113,10 @@ pub(crate) async fn write(
 ) -> Result<Written, ClusterError> {
     checked(
         &request.target,
-        !matches!(request.body, WriteBody::Create(_) | WriteBody::CreateAs { .. }),
+        !matches!(
+            request.body,
+            WriteBody::Create(_) | WriteBody::CreateAs { .. }
+        ),
     )?;
     let path = Request::new(collection_path(&request.target));
     let name = request.target.name.as_str();

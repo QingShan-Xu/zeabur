@@ -9,12 +9,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use axum::extract::State;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 #[expect(
     clippy::disallowed_types,
     reason = "templates render objects of any kind"
 )]
 use serde_json::Value;
+use utoipa::ToSchema;
 use zeabur_catalog::templates::{
     DOMAIN_ANNOTATION, INPUTS_ANNOTATION, REVISION_ANNOTATION, TEMPLATE_LABEL,
 };
@@ -198,18 +198,18 @@ pub(crate) fn open(
     })
 }
 
-/// Checks each `template` and `upgradeTemplate` change against the form it came from: `409` when the template's
-/// revision is not the one the form was built from.
+/// Checks each `template` and `upgradeTemplate` change against the form it came from: `409` when
+/// the template's revision is not the one the form was built from.
 pub(crate) fn check_forms(catalog: &Catalog, request: &PlanRequest) -> Result<(), ApiError> {
     for (index, change) in request.changes.iter().enumerate() {
-        let (id, revision) = match change {
-            Change::Template(change) => (&change.template, &change.revision),
-            Change::UpgradeTemplate(change) => (&change.template, &change.revision),
-            _ => continue,
+        let (id, revision) = if let Change::Template(change) = change {
+            (&change.template, &change.revision)
+        } else if let Change::UpgradeTemplate(change) = change {
+            (&change.template, &change.revision)
+        } else {
+            continue;
         };
-        let template = catalog
-            .template(id)
-            .map_err(|e| problem(&e, index, id))?;
+        let template = catalog.template(id).map_err(|e| problem(&e, index, id))?;
         if &template.revision != revision {
             return Err(at(
                 index,

@@ -10,6 +10,7 @@ pub const DOMAIN: &str = "zeabur.com";
 pub const FIELD_MANAGER: &str = "zeabur";
 
 /// The field manager of a Zeabur Catalog template's objects: their creation and every upgrade.
+///
 /// A field that another manager owns, such as [`FIELD_MANAGER`] after an edit in Zeabur or
 /// `kubectl`, is the person's, and an upgrade asks before it writes that field.
 pub const CATALOG_FIELD_MANAGER: &str = "zeabur-catalog";

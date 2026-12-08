@@ -1,0 +1,135 @@
+//! A template upgrade on a real cluster: a field someone changed in a container keeps its value and
+//! the plan names it; a field that only `zeabur-catalog` owns and the new render leaves out is
+//! removed.
+
+use std::sync::Arc;
+
+use axum::Router;
+use kube::api::{Api, Patch, PatchParams};
+use serde_json::{Value, json};
+use zeabur_api::access::SingleCluster;
+use zeabur_api::cluster::catalog::Fixture;
+use zeabur_api::settings::{DomainSettings, Settings};
+use zeabur_kube::k8s_openapi::api::apps::v1::Deployment;
+use zeabur_test_support::sandbox::Sandbox;
+
+use crate::common::planned_and_applied;
+
+const TEMPLATE: &str = "browserless";
+const OLD_FIELD: &str = "e2e.zeabur.test/old-revision";
+
+fn rules() -> Value {
+    json!([
+        {"apiGroups": ["", "apps", "networking.k8s.io"],
+         "resources": ["configmaps", "secrets", "services", "deployments", "ingresses"],
+         "verbs": ["get", "list", "create", "patch", "delete"]}
+    ])
+}
+
+fn app(sandbox: &Sandbox) -> Router {
+    zeabur_api::router_with(
+        Arc::new(SingleCluster(Arc::new(sandbox.user().clone()))),
+        zeabur_api::Options {
+            catalog: Some(Arc::new(Fixture::default())),
+            settings: Settings {
+                domains: DomainSettings {
+                    suffixes: Vec::new(),
+                    cluster_issuer: Some("letsencrypt".to_owned()),
+                },
+                ..Settings::default()
+            },
+            ..zeabur_api::Options::default()
+        },
+    )
+}
+
+fn change(op: &str) -> Value {
+    let catalog = zeabur_catalog::Catalog::new(&zeabur_catalog::api::fixture().unwrap()).0;
+    json!([{"op": op, "template": TEMPLATE,
+        "revision": catalog.template(TEMPLATE).unwrap().revision,
+        "domain": "browserless.example.test"}])
+}
+
+fn deployment_of(planned: &Value) -> &Value {
+    planned["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["target"]["kind"] == "Deployment")
+        .unwrap_or_else(|| panic!("{planned}"))
+}
+
+#[tokio::test]
+#[ignore = "needs a disposable cluster"]
+async fn an_upgrade_keeps_a_changed_container_field_and_removes_a_dropped_one() {
+    let sandbox = Sandbox::new("zeabur-template-upgrade", rules()).await;
+    let ns = sandbox.namespace().to_owned();
+    let app = app(&sandbox);
+    let deployments = Api::<Deployment>::namespaced(sandbox.admin().clone(), &ns);
+
+    let installed = planned_and_applied(&app, &ns, change("template")).await;
+
+    // An older revision set a field the new render leaves out: the install's body and one more
+    // annotation, written as `zeabur-catalog`.
+    let mut older = deployment_of(&installed)["write"]["body"].clone();
+    older["metadata"]["annotations"][OLD_FIELD] = json!("yes");
+    deployments
+        .patch(
+            TEMPLATE,
+            &PatchParams::apply("zeabur-catalog"),
+            &Patch::Apply(&older),
+        )
+        .await
+        .unwrap();
+
+    // The person gives the container more memory with kubectl.
+    let container = older["spec"]["template"]["spec"]["containers"][0]["name"].clone();
+    deployments
+        .patch(
+            TEMPLATE,
+            &PatchParams::apply("kubectl").force(),
+            &Patch::Apply(json!({"apiVersion": "apps/v1", "kind": "Deployment",
+                "metadata": {"name": TEMPLATE},
+                "spec": {"template": {"spec": {"containers": [
+                    {"name": container, "resources": {"limits": {"memory": "3Gi"}}}]}}}})),
+        )
+        .await
+        .unwrap();
+
+    let upgraded = planned_and_applied(&app, &ns, change("upgradeTemplate")).await;
+    let conflicts = deployment_of(&upgraded)["conflicts"].clone();
+    let memory = conflicts
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| {
+            c["field"]
+                .as_str()
+                .is_some_and(|f| f.ends_with(".resources.limits.memory"))
+        })
+        .unwrap_or_else(|| panic!("the plan names the memory limit: {conflicts}"));
+    assert_eq!(memory["manager"], "kubectl", "{memory}");
+    assert_eq!(memory["now"], "3Gi\n", "{memory}");
+    assert_eq!(memory["zeabur"], "2Gi\n", "{memory}");
+
+    let now = serde_json::to_value(deployments.get(TEMPLATE).await.unwrap()).unwrap();
+    assert_eq!(
+        now["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["memory"], "3Gi",
+        "{now}"
+    );
+    assert!(
+        now["metadata"]["annotations"].get(OLD_FIELD).is_none(),
+        "{now}"
+    );
+
+    // Taking the template's value gives the container its memory back.
+    let mut take = change("upgradeTemplate");
+    take[0]["take"] = json!([{"kind": "Deployment", "name": TEMPLATE,
+        "fields": [memory["field"]]}]);
+    planned_and_applied(&app, &ns, take).await;
+    let now = serde_json::to_value(deployments.get(TEMPLATE).await.unwrap()).unwrap();
+    assert_eq!(
+        now["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["memory"], "2Gi",
+        "{now}"
+    );
+}
