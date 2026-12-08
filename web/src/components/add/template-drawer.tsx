@@ -58,6 +58,7 @@ export function TemplateDrawer({ project, onClose }: { project: string; onClose:
   const picked = list?.items.find((item) => item.id === pickedId)
   const deployed = useQuery(deployedTemplatesQuery(project)).data?.items ?? []
   const installed = deployed.find((d) => d.template === pickedId)
+  const deployedIds = new Set(deployed.map((d) => d.template))
   const formId = useId()
   const planner = usePlanStep(project, onClose)
   const footer = (
@@ -84,11 +85,7 @@ export function TemplateDrawer({ project, onClose }: { project: string; onClose:
     <PlanDrawer
       step={planner}
       onClose={onClose}
-      title={
-        picked
-          ? t(installed ? "add.templateUpgrade" : "add.templateDeploy", picked.name)
-          : t("add.templatesTitle")
-      }
+      title={picked ? formTitle(t, picked, installed) : t("add.templatesTitle")}
       description={picked ? taglineWords(picked, locale) : t("add.templatesBody", project)}
       footer={footer}
     >
@@ -102,11 +99,7 @@ export function TemplateDrawer({ project, onClose }: { project: string; onClose:
           planner={planner}
         />
       ) : list ? (
-        <TemplateList
-          items={listed(list.items)}
-          deployed={new Set(deployed.map((d) => d.template))}
-          onPick={setPickedId}
-        />
+        <TemplateList items={listed(list.items)} deployed={deployedIds} onPick={setPickedId} />
       ) : null}
     </PlanDrawer>
   )
@@ -225,10 +218,8 @@ function DeployForm({
   const { locale } = useI18n()
   const domains = useQuery(clusterQuery).data?.domains ?? {}
   const readme = useQuery(templateReadmeQuery(template.id, locale))
-  const [values, setValues] = useState(() =>
-    installed ? deployedValues(template, installed) : startValues(template),
-  )
-  const [typedHost, setTypedHost] = useState(installed?.domain ?? undefined)
+  const [values, setValues] = useState(() => firstValues(template, installed))
+  const [typedHost, setTypedHost] = useState(() => installed?.domain ?? undefined)
   const [tried, setTried] = useState(false)
   const host = typedHost ?? suggestedHost(template.id, project, domains.suffixes?.[0])
   const problems = deployProblems(template, values, host, domains.clusterIssuer)
@@ -237,18 +228,11 @@ function DeployForm({
   const review = () => {
     setTried(true)
     if (problems.blocked) return
-    planner.plan(
-      installed
-        ? {
-            title: t("add.templateUpgrade", template.name),
-            changes: upgradeChanges(template, values, host.trim()),
-          }
-        : {
-            title: t("add.templateDeploy", template.name),
-            changes: templateChanges(template, values, host.trim()),
-            notes: generatedNote(t, template),
-          },
-    )
+    planner.plan({
+      title: formTitle(t, template, installed),
+      changes: (installed ? upgradeChanges : templateChanges)(template, values, host.trim()),
+      notes: formNotes(t, template, installed),
+    })
   }
 
   return (
@@ -261,9 +245,7 @@ function DeployForm({
       }}
     >
       <About template={template} guideLink={readme.isError} />
-      {installed ? (
-        <p className="type-body text-secondary">{t("add.templateUpgradeBody")}</p>
-      ) : null}
+      <UpgradeBody installed={installed} />
       <Requirements template={template} issuer={domains.clusterIssuer} />
       <Risks template={template} />
       {readme.data ? <Guide readme={readme.data} /> : null}
@@ -284,13 +266,31 @@ function DeployForm({
           onChange={(value) => setValues((v) => ({ ...v, [input.name]: value }))}
         />
       ))}
-      {(installed ? [] : generatedNote(t, template)).map((note) => (
+      {formNotes(t, template, installed).map((note) => (
         <p key={note} className="type-meta text-muted-foreground">
           {note}
         </p>
       ))}
     </form>
   )
+}
+
+const formTitle = (t: Translate, template: AppTemplate, installed?: DeployedTemplate) =>
+  t(installed ? "add.templateUpgrade" : "add.templateDeploy", template.name)
+
+/** The form starts with what the install was given, or empty for a deploy. */
+const firstValues = (template: AppTemplate, installed?: DeployedTemplate) =>
+  installed ? deployedValues(template, installed) : startValues(template)
+
+/** An upgrade keeps the generated values, so only a deploy says where they go. */
+const formNotes = (t: Translate, template: AppTemplate, installed?: DeployedTemplate) =>
+  installed ? [] : generatedNote(t, template)
+
+function UpgradeBody({ installed }: { installed?: DeployedTemplate }) {
+  const t = useT()
+  return installed ? (
+    <p className="type-body text-secondary">{t("add.templateUpgradeBody")}</p>
+  ) : null
 }
 
 /** Where the generated values go, when the template has any. */
