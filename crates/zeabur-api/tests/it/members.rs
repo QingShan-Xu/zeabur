@@ -222,7 +222,7 @@ mod tests {
             .iter()
             .map(|w| {
                 let verb = match w.body {
-                    WriteBody::Create(_) => "create",
+                    WriteBody::Create(_) | WriteBody::CreateAs { .. } => "create",
                     WriteBody::Delete(_) => "delete",
                     WriteBody::JsonPatch(_)
                     | WriteBody::MergePatch(_)

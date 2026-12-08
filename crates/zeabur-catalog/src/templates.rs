@@ -26,8 +26,19 @@ use crate::measured::{self, IdleUse};
 
 /// The labels the catalogue's renderer adds to every object of an install.
 const INSTANCE_LABEL: &str = "app.kubernetes.io/instance";
-const TEMPLATE_LABEL: &str = "templates.zeabur.com/template";
+/// The label on every object of an install with the template's id.
+pub const TEMPLATE_LABEL: &str = "templates.zeabur.com/template";
 const VERSION_LABEL: &str = "app.kubernetes.io/version";
+
+/// The annotation on every object of an install with the template's `revision` it was rendered
+/// from.
+pub const REVISION_ANNOTATION: &str = "templates.zeabur.com/revision";
+/// The annotation on every object of an install with the domain it was given, for a template
+/// that routes one.
+pub const DOMAIN_ANNOTATION: &str = "templates.zeabur.com/domain";
+/// The annotation on every object of an install with the values of the inputs it was given that
+/// are not generated, as a JSON object by name. A generated value stays in its Secret.
+pub const INPUTS_ANNOTATION: &str = "templates.zeabur.com/inputs";
 
 /// A template of Zeabur Catalog.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -166,6 +177,23 @@ pub struct Generated {
 }
 
 impl Template {
+    /// The annotations of every object of an install for `options`: the revision, the domain and
+    /// the inputs, so an upgrade can render the template again with the same values.
+    #[must_use]
+    pub fn annotations(&self, options: &RenderOptions<'_>) -> BTreeMap<String, String> {
+        let mut annotations = BTreeMap::from([
+            (REVISION_ANNOTATION.to_owned(), self.revision.clone()),
+            (
+                INPUTS_ANNOTATION.to_owned(),
+                serde_json::to_string(options.inputs).unwrap_or_default(),
+            ),
+        ]);
+        if let Some(domain) = options.domain.filter(|d| !d.is_empty()) {
+            annotations.insert(DOMAIN_ANNOTATION.to_owned(), domain.to_owned());
+        }
+        annotations
+    }
+
     /// The generated inputs, by the name of the Secret that holds them and then by key.
     #[must_use]
     pub fn generated_inputs(&self) -> BTreeMap<&str, BTreeMap<&str, Generated>> {
@@ -426,7 +454,15 @@ impl Catalog {
         reason = "templates render objects of any kind"
     )]
     pub fn render(&self, id: &str, options: &RenderOptions<'_>) -> Result<Vec<Value>, RenderError> {
-        render_source(id, self.find(id)?, options)
+        let source = self.find(id)?;
+        let template = source.read(id)?;
+        check(&template, options, Missing::Refuse)?;
+        let mut objects = render_file(&template, source, options)?;
+        let annotations = template.annotations(options);
+        for object in &mut objects {
+            annotate(object, &annotations);
+        }
+        Ok(objects)
     }
 
     /// What deploying `id` writes, as the web interface sends it: a Secret with fresh random
@@ -481,7 +517,9 @@ impl Catalog {
         };
         let mut objects = generated_secrets(&template)?;
         objects.extend(render_file(&template, source, &filled)?);
+        let annotations = template.annotations(options);
         for object in &mut objects {
+            annotate(object, &annotations);
             if let Some(metadata) = object.get_mut("metadata").and_then(Value::as_object_mut) {
                 metadata.insert("namespace".to_owned(), json!(options.namespace));
             }
@@ -744,7 +782,9 @@ fn generated_secrets(template: &Template) -> Result<Vec<Value>, RenderError> {
         .collect()
 }
 
-/// The objects of the template `id` read from `source`, for `options`.
+/// The objects of the template `id` read from `source`, for `options`, without the annotations
+/// [`Catalog::render`] adds: what the catalogue's own cases render.
+#[cfg(test)]
 #[expect(
     clippy::disallowed_types,
     reason = "templates render objects of any kind"
@@ -814,6 +854,27 @@ fn render_file(
         }
     }
     Ok(objects)
+}
+
+/// Adds `annotations` to `object`'s `metadata.annotations`.
+#[expect(
+    clippy::disallowed_types,
+    reason = "templates render objects of any kind"
+)]
+pub fn annotate(object: &mut Value, annotations: &BTreeMap<String, String>) {
+    let Some(metadata) = object.get_mut("metadata").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let Some(map) = metadata
+        .entry("annotations")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+    else {
+        return;
+    };
+    for (key, value) in annotations {
+        map.insert(key.clone(), Value::from(value.as_str()));
+    }
 }
 
 /// What [`check`] does with a missing domain, issuer or required input.
@@ -1222,6 +1283,20 @@ mod tests {
         serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
     }
 
+    /// The catalogue records its render before Zeabur adds its own annotations.
+    fn without_zeabur_annotations(mut object: Value) -> Value {
+        let metadata = &mut object["metadata"];
+        if let Some(annotations) = metadata["annotations"].as_object_mut() {
+            for key in [REVISION_ANNOTATION, DOMAIN_ANNOTATION, INPUTS_ANNOTATION] {
+                annotations.remove(key);
+            }
+            if annotations.is_empty() {
+                metadata.as_object_mut().map(|m| m.remove("annotations"));
+            }
+        }
+        object
+    }
+
     #[test]
     fn renders_what_the_catalogue_renders() {
         let recorded = recorded();
@@ -1239,7 +1314,10 @@ mod tests {
                     inputs: &want.inputs,
                 },
             )
-            .unwrap_or_else(|e| panic!("{id}: {e}"));
+            .unwrap_or_else(|e| panic!("{id}: {e}"))
+            .into_iter()
+            .map(without_zeabur_annotations)
+            .collect::<Vec<_>>();
             assert_eq!(got, want.objects, "{id}");
         }
     }

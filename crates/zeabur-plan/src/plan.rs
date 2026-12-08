@@ -37,7 +37,7 @@ use crate::certificates::{
     CLUSTER_ISSUER, CheckedCertificate, ISSUER, IssuerRead, issued_secret_name, tls_of,
 };
 use crate::change::{
-    AddDomainChange, CertificateSource, Change, DataEdit, DataKind, FieldOwners, Fill,
+    AddDomainChange, CertificateSource, Change, DataEdit, DataKind, FieldConflict, FieldManager, FieldOwners, Fill,
     GatewayParent, HttpOnlyReason, ObjectName, Plan, PlanClass, PlanRequest, PlannedObject,
     RouteKind, RouteRef, Target, Warning, Write,
 };
@@ -450,6 +450,10 @@ fn alone_problem(class: PlanClass) -> PlanError {
         PlanClass::DebugContainer | PlanClass::ClusterTools => {
             (TERMINAL_ALONE, TERMINAL_ALONE_DETAIL)
         }
+        PlanClass::UpgradeTemplate => (
+            "upgrade_template_alone",
+            "A template's upgrade is planned on its own.",
+        ),
     };
     error(ErrorKind::BadRequest, code, detail)
 }
@@ -691,7 +695,7 @@ impl<'a> Planner<'a> {
                 keep_failed: *keep_failed,
                 paused: *paused,
             }),
-            Change::PageServer(_) | Change::Template(_) => Err(error(
+            Change::PageServer(_) | Change::Template(_) | Change::UpgradeTemplate(_) => Err(error(
                 ErrorKind::BadRequest,
                 "unopened_template",
                 "A template is planned by the server that carries it.",
@@ -1899,6 +1903,7 @@ impl<'a> Planner<'a> {
             } else if working.original.is_none() {
                 Write::Create {
                     body: working.current.clone(),
+                    field_manager: FieldManager::Zeabur,
                 }
             } else {
                 let mut operations = Vec::with_capacity(working.operations.len() + 1);
@@ -1925,6 +1930,7 @@ impl<'a> Planner<'a> {
                 resource_version,
                 write,
                 fill: self.fills.remove(&index),
+                conflicts: Vec::new(),
                 change,
                 warnings: Vec::new(),
                 raw_after: working.current,
@@ -1935,6 +1941,46 @@ impl<'a> Planner<'a> {
             impact: self.impact.into_iter().collect(),
             warnings: self.warnings,
         })
+    }
+}
+
+/// The [`PlannedObject`] of a server-side apply of `target` that the plan dry-ran: `before` as
+/// the object is, `after` as the dry run answered.
+#[must_use]
+#[expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "an applied object is of any kind"
+)]
+pub fn applied(
+    target: Target,
+    before: Option<&Value>,
+    after: Value,
+    write: Write,
+    fill: Option<Fill>,
+    conflicts: Vec<FieldConflict>,
+) -> PlannedObject {
+    let resource_version = before
+        .and_then(|b| b.pointer("/metadata/resourceVersion"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let shown_before = before.map(shown);
+    let shown_after = shown(&after);
+    PlannedObject {
+        target,
+        before_yaml: yaml(shown_before.as_ref()),
+        after_yaml: yaml(Some(&shown_after)),
+        changes: diff(shown_before.as_ref(), &shown_after),
+        before: shown_before,
+        after: Some(shown_after),
+        owners: Vec::new(),
+        resource_version,
+        write,
+        fill,
+        conflicts,
+        change: None,
+        warnings: Vec::new(),
+        raw_after: after,
     }
 }
 

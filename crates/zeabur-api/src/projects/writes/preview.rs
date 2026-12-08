@@ -637,11 +637,12 @@ mod tests {
             warnings: Vec::new(),
             raw_after: if deletes { Value::Null } else { body },
             fill: None,
+            conflicts: Vec::new(),
         }
     }
 
     fn create() -> Write {
-        Write::Create { body: json!({}) }
+        Write::Create { body: json!({}), field_manager: zeabur_plan::FieldManager::Zeabur }
     }
 
     fn plan_of(objects: Vec<PlannedObject>) -> Plan {

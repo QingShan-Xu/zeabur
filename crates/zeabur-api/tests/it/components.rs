@@ -680,6 +680,7 @@ mod tests {
                     assert!(object["spec"].get("values").is_none(), "{object}");
                 }
                 other @ (WriteBody::Create(_)
+                | WriteBody::CreateAs { .. }
                 | WriteBody::JsonPatch(_)
                 | WriteBody::MergePatch(_)
                 | WriteBody::EphemeralContainers(_)

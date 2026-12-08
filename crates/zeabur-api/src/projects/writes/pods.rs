@@ -221,6 +221,7 @@ async fn admitted(
                         format!("The dry-run Pod does not serialize: {error}"),
                     ))
                 })?,
+                field_manager: zeabur_plan::FieldManager::Zeabur,
             },
         )
     };

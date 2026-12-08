@@ -1137,6 +1137,7 @@ async fn location_writes(
         let write = match existing.as_ref() {
             None => Write::Create {
                 body: annotated(v::credentials_secret(namespace, written))?,
+                field_manager: zeabur_plan::FieldManager::Zeabur,
             },
             Some(existing) => {
                 let mut operations = vec![
@@ -1215,6 +1216,7 @@ async fn ca_write(
     let write = existing.as_ref().map_or_else(
         || Write::Create {
             body: shown.clone(),
+            field_manager: zeabur_plan::FieldManager::Zeabur,
         },
         |existing| Write::Patch {
             operations: vec![

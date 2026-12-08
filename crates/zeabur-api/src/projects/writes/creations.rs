@@ -66,7 +66,7 @@ pub(super) async fn served_kinds(
     Ok(served.iter().map(served_kind).collect())
 }
 
-fn served_kind(served: &ServedResource) -> ServedKind {
+pub(super) fn served_kind(served: &ServedResource) -> ServedKind {
     ServedKind {
         group: served.group.clone(),
         kind: served.kind.clone(),
@@ -258,7 +258,7 @@ fn secret_values(plan: &Plan) -> Vec<String> {
 )]
 fn written_values(write: &Write, values: &mut Vec<String>) {
     match write {
-        Write::Create { body } | Write::MergePatch { body } | Write::Apply { body } => {
+        Write::Create { body, .. } | Write::MergePatch { body } | Write::Apply { body, .. } => {
             body_values(body, values);
         }
         Write::Patch { operations } => {
@@ -363,7 +363,7 @@ pub(super) fn gaps(project: &str, plan: &Plan) -> Vec<Gap> {
     };
     let mut any = false;
     for object in &plan.objects {
-        if let Write::Create { body } = &object.write
+        if let Write::Create { body, .. } = &object.write
             && object.change.is_some()
         {
             any |= snapshot.insert(body.clone()).unwrap_or(false);

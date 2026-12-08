@@ -78,7 +78,7 @@ pub use zeabur_model::kernel::names::{
     TOOLS_PREFIX, TOOLS_PROJECT_ANNOTATION,
 };
 
-use crate::change::{Plan, PlannedObject, Target, Warning, Write};
+use crate::change::{FieldManager, Plan, PlannedObject, Target, Warning, Write};
 use crate::json::{meta_of, value_of};
 use crate::plan::{ErrorKind, PlanError, error, shown, yaml};
 use crate::rules::diff;
@@ -440,6 +440,7 @@ pub fn debug_container_with(
             warnings: Vec::new(),
             raw_after: after,
             fill: None,
+            conflicts: Vec::new(),
         }],
         impact: Vec::new(),
         warnings: vec![Warning::DebugContainerStays {
@@ -765,11 +766,12 @@ pub fn tools_pod_with(request: &ToolsPod<'_>, conventions: &Conventions) -> Plan
             changes: diff(None, &body),
             owners: Vec::new(),
             resource_version: None,
-            write: Write::Create { body: body.clone() },
+            write: Write::Create { body: body.clone(), field_manager: FieldManager::Zeabur },
             change: None,
             warnings: Vec::new(),
             raw_after: body,
             fill: None,
+            conflicts: Vec::new(),
         }],
         impact: Vec::new(),
         warnings: vec![Warning::ToolsPod {

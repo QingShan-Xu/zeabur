@@ -22,7 +22,7 @@ use zeabur_kube::{
     Cluster, ClusterError, Identity, ObjectTarget, Preconditions, ResourceRef, WriteBody,
     WriteRequest, Written,
 };
-use zeabur_plan::{Fill, Write};
+use zeabur_plan::{FieldManager, Fill, Write};
 
 use crate::cluster::s3_destinations;
 use crate::error::{ApiError, read_problem};
@@ -141,7 +141,7 @@ impl ClusterWrite {
         reason = "a plan write carries the raw object of any kind"
     )]
     pub fn create(target: WriteTarget, body: Value, shown: &Value) -> Self {
-        Self::new(target, Write::Create { body }, None, Some(shown))
+        Self::new(target, Write::Create { body, field_manager: FieldManager::Zeabur }, None, Some(shown))
     }
 
     /// A deletion of `target`, made only if it still has `meta`'s uid and resourceVersion.
@@ -178,10 +178,33 @@ pub fn yaml(object: &Value) -> Option<String> {
 #[must_use]
 pub(crate) fn body(write: &Write) -> WriteBody {
     match write {
-        Write::Create { body } => WriteBody::Create(body.clone()),
+        Write::Create {
+            body,
+            field_manager: FieldManager::Zeabur,
+        } => WriteBody::Create(body.clone()),
+        Write::Create {
+            body,
+            field_manager,
+        } => WriteBody::CreateAs {
+            field_manager: field_manager.name(),
+            object: body.clone(),
+        },
         Write::Patch { operations } => WriteBody::JsonPatch(Value::Array(operations.clone())),
         Write::MergePatch { body } => WriteBody::MergePatch(body.clone()),
-        Write::Apply { body } => WriteBody::Apply(body.clone()),
+        Write::Apply {
+            body,
+            field_manager: FieldManager::Zeabur,
+            take,
+        } if take.is_empty() => WriteBody::Apply(body.clone()),
+        Write::Apply {
+            body,
+            field_manager,
+            take,
+        } => WriteBody::ApplyAs {
+            field_manager: field_manager.name(),
+            object: body.clone(),
+            force: !take.is_empty(),
+        },
         Write::EphemeralContainers { operations } => {
             WriteBody::EphemeralContainers(Value::Array(operations.clone()))
         }
@@ -298,7 +321,7 @@ async fn write_once(
 /// The verb kube-apiserver checks for `body`.
 const fn verb(body: &WriteBody) -> &'static str {
     match body {
-        WriteBody::Create(_) => "create",
+        WriteBody::Create(_) | WriteBody::CreateAs { .. } => "create",
         WriteBody::Delete(_) => "delete",
         WriteBody::JsonPatch(_)
         | WriteBody::MergePatch(_)
@@ -456,7 +479,7 @@ pub(crate) fn in_scope(
     reason = "a plan write carries the raw object of any kind"
 )]
 fn names_another(write: &ClusterWrite) -> Option<&'static str> {
-    let (Write::Create { body } | Write::Apply { body }) = &write.write else {
+    let (Write::Create { body, .. } | Write::Apply { body, .. }) = &write.write else {
         return None;
     };
     let target = &write.target;
@@ -791,7 +814,7 @@ mod tests {
         let now = Timestamp::from_second(at).map_err(|e| e.to_string())?;
         open_sealed(key, &person(who), now, &mut writes).map_err(|e| e.0.detail.clone())?;
         let [write] = writes;
-        let Write::Create { body } = write.write else {
+        let Write::Create { body, .. } = write.write else {
             unreachable!()
         };
         Ok(body["stringData"].clone())

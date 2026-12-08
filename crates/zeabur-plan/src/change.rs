@@ -127,6 +127,9 @@ pub enum Change {
     /// the `create` of each object. The values of its generated inputs are Secrets that the same
     /// request creates.
     Template(TemplateChange),
+    /// Write a template of Zeabur Catalog that the project has again, from the catalogue's
+    /// revision: a server-side apply of each object as `zeabur-catalog`. Planned alone.
+    UpgradeTemplate(TemplateUpgrade),
     /// Show the project's error pages on every hostname of an Ingress, or stop.
     ErrorPages(ErrorPagesChange),
     /// Show the maintenance page on a hostname instead of its workload, or stop.
@@ -615,6 +618,8 @@ pub enum PlanClass {
     DebugContainer,
     /// A tools pod for a terminal, written with Zeabur's service account. Planned alone.
     ClusterTools,
+    /// A template's upgrade. Planned alone.
+    UpgradeTemplate,
 }
 
 impl PlanClass {
@@ -627,7 +632,8 @@ impl PlanClass {
             | Self::DeleteProject
             | Self::ForceDeleteProject
             | Self::DebugContainer
-            | Self::ClusterTools => true,
+            | Self::ClusterTools
+            | Self::UpgradeTemplate => true,
         }
     }
 }
@@ -742,6 +748,7 @@ impl Change {
             Self::ForceDeleteProject => PlanClass::ForceDeleteProject,
             Self::DebugContainer { .. } => PlanClass::DebugContainer,
             Self::ClusterTools => PlanClass::ClusterTools,
+            Self::UpgradeTemplate(_) => PlanClass::UpgradeTemplate,
         }
     }
 
@@ -799,6 +806,7 @@ impl Change {
             | Self::ErrorPageHtml(_)
             | Self::PageServer(_)
             | Self::Template(_)
+            | Self::UpgradeTemplate(_)
             | Self::ErrorPages(_)
             | Self::Maintenance(_)
             | Self::Certificate(_)
@@ -1101,6 +1109,71 @@ pub struct TemplateChange {
     pub inputs: BTreeMap<String, String>,
 }
 
+/// A [`Change::UpgradeTemplate`].
+///
+/// A field that another manager owns with another value is one the person changed, in Zeabur or
+/// with `kubectl`. The plan lists it as a conflict of its object and keeps it: the apply leaves the
+/// field out. A field `take` lists gets the template's value: the apply is forced.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateUpgrade {
+    /// The template's id (`miniflux`).
+    pub template: String,
+    /// The template's `revision` in the list the form was built from.
+    pub revision: String,
+    /// The domain, for a template that routes one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
+    /// The values of the inputs that are not generated, by name.
+    #[serde(default)]
+    pub inputs: BTreeMap<String, String>,
+    /// The fields that take the template's value, by object.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub take: Vec<TakeOver>,
+}
+
+/// The fields of one object that Zeabur takes over.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct TakeOver {
+    /// The object's kind.
+    pub kind: String,
+    /// Its name.
+    pub name: String,
+    /// Its namespace, for a namespaced object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
+    /// The fields, as a conflict names them.
+    pub fields: Vec<String>,
+}
+
+/// A field of an object that another field manager owns with another value than Zeabur writes.
+///
+/// A server-side apply that is not forced fails with a conflict that names the field and its
+/// manager [ssa-conflicts]. A forced apply takes the field over.
+///
+/// [ssa-conflicts]: https://kubernetes.io/docs/reference/using-api/server-side-apply/#conflicts
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct FieldConflict {
+    /// The field, as kube-apiserver names it, such as `.spec.version`.
+    pub field: String,
+    /// The field manager that owns it, such as `kubectl`.
+    pub manager: String,
+    /// The value now, YAML; absent when Zeabur cannot find the field in the object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now: Option<String>,
+    /// The value Zeabur writes, YAML; absent when Zeabur cannot find the field in the object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zeabur: Option<String>,
+    /// The manager is a controller that writes the field again from its own source, such as
+    /// Flux or Argo CD, so a value Zeabur writes does not stay.
+    pub controller: bool,
+}
+
 /// A [`Change::IpAllow`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -1353,8 +1426,40 @@ impl Target {
     }
 }
 
+/// The field manager a create or an apply names.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum FieldManager {
+    /// `zeabur`: every write Zeabur makes, a person's edits included.
+    #[default]
+    #[serde(rename = "zeabur")]
+    Zeabur,
+    /// `zeabur-catalog`: the objects of a Zeabur Catalog template, when they are created and
+    /// when the template is upgraded.
+    #[serde(rename = "zeabur-catalog")]
+    Catalog,
+}
+
+impl FieldManager {
+    /// The name `managedFields` records.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Zeabur => zeabur_model::kernel::names::FIELD_MANAGER,
+            Self::Catalog => zeabur_model::kernel::names::CATALOG_FIELD_MANAGER,
+        }
+    }
+
+    /// Whether it is [`FieldManager::Zeabur`], which a write leaves out.
+    #[must_use]
+    pub const fn is_zeabur(&self) -> bool {
+        matches!(self, Self::Zeabur)
+    }
+}
+
 /// How a planned write changes its object: a new object is created whole, an existing one is
-/// patched or deleted. Creations and patches go as the field manager `zeabur`.
+/// patched or deleted. Creations and patches go as the field manager `zeabur`, unless a create or
+/// an apply names another.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -1366,6 +1471,9 @@ pub enum Write {
         /// The object, `apiVersion`, `kind` and `metadata` included.
         #[cfg_attr(feature = "openapi", schema(value_type = Object))]
         body: RawObject,
+        /// The field manager; `zeabur` when left out.
+        #[serde(default, skip_serializing_if = "FieldManager::is_zeabur")]
+        field_manager: FieldManager,
     },
     /// An RFC 6902 JSON Patch whose first operation tests `metadata.generation` (or, for an
     /// object without one, `metadata.resourceVersion`), and whose
@@ -1403,8 +1511,10 @@ pub enum Write {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         foreground: bool,
     },
-    /// A server-side apply of the whole object as Zeabur's field manager, never forced: a field
-    /// another manager owns fails the write with `409 Conflict` [k8s-ssa-conflicts].
+    /// A server-side apply of the whole object as `field_manager`. A field another manager owns
+    /// with another value fails the write with `409 Conflict` [k8s-ssa-conflicts], unless `take`
+    /// lists it: then the apply is forced, and the apply checks first that every conflict is
+    /// listed.
     ///
     /// [k8s-ssa-conflicts]: https://kubernetes.io/docs/reference/using-api/server-side-apply/#conflicts
     #[serde(rename_all = "camelCase")]
@@ -1412,6 +1522,12 @@ pub enum Write {
         /// The object, `apiVersion`, `kind` and `metadata` included.
         #[cfg_attr(feature = "openapi", schema(value_type = Object))]
         body: RawObject,
+        /// The field manager; `zeabur` when left out.
+        #[serde(default, skip_serializing_if = "FieldManager::is_zeabur")]
+        field_manager: FieldManager,
+        /// The fields this write takes over from other managers, as a conflict names them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        take: Vec<String>,
     },
     /// An RFC 6902 JSON Patch of a Pod's `ephemeralcontainers` subresource that adds one
     /// container. Its first operation tests `metadata.uid`, so a pod replaced since the plan
@@ -1484,6 +1600,10 @@ pub struct PlannedObject {
     /// The Secret values the apply fills in; the write holds a stand-in for each.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fill: Option<Fill>,
+    /// For a template's upgrade: the fields another manager owns with another value than the
+    /// template's. The write's `take` lists those it takes over; it leaves the others out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<FieldConflict>,
 }
 
 /// A random value: `bytes` random bytes, then encoded.
@@ -1575,7 +1695,7 @@ impl Write {
     )]
     pub fn string_data_mut(&mut self) -> Option<&mut serde_json::Map<String, Value>> {
         match self {
-            Self::Create { body } | Self::MergePatch { body } | Self::Apply { body } => {
+            Self::Create { body, .. } | Self::MergePatch { body } | Self::Apply { body, .. } => {
                 body.get_mut("stringData")?.as_object_mut()
             }
             Self::Patch { operations } => operations

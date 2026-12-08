@@ -2,7 +2,8 @@
 //! kube-client cannot do yet. Each workaround names the kube-rs issue that removes it; when kube-rs
 //! ships the fix, this module calls kube-rs and its callers do not change.
 //!
-//! - **Query.** Creations and patches name `fieldManager=zeabur` [k8s-field-manager] and ask for
+//! - **Query.** Creations and patches name `fieldManager=zeabur`, or the manager the write names
+//!   [k8s-field-manager], and ask for
 //!   `fieldValidation=Strict` [k8s-validation]; a dry run adds `dryRun=All` [k8s-dry-run]. A
 //!   deletion writes no fields: its dry run goes in its body ([`delete_params`]).
 //! - **Send.** [`send`] goes through `Client::send` and reads the `Warning` headers of the answer.
@@ -33,21 +34,22 @@ use crate::port::{ClusterError, FIELD_MANAGER, Preconditions};
 )]
 pub(crate) fn create(
     path: &str,
+    field_manager: &str,
     object: &serde_json::Value,
     dry_run: bool,
 ) -> Result<http::Request<Vec<u8>>, ClusterError> {
     let body = serde_json::to_vec(object).map_err(|e| ClusterError::Decode(e.to_string()))?;
-    http::Request::post(format!("{path}?{}", query(dry_run)))
+    http::Request::post(format!("{path}?{}", query(field_manager, dry_run)))
         .header(http::header::CONTENT_TYPE, "application/json")
         .header(http::header::ACCEPT, "application/json")
         .body(body)
         .map_err(|e| ClusterError::Transport(e.to_string()))
 }
 
-/// The query string of a creation.
-fn query(dry_run: bool) -> String {
+/// The query string of a creation as `field_manager`.
+fn query(field_manager: &str, dry_run: bool) -> String {
     let mut parts = vec![
-        format!("fieldManager={FIELD_MANAGER}"),
+        format!("fieldManager={field_manager}"),
         "fieldValidation=Strict".to_owned(),
     ];
     if dry_run {
@@ -185,10 +187,13 @@ mod tests {
     #[test]
     fn every_write_names_the_manager_and_asks_for_strict_validation() {
         assert_eq!(
-            query(true),
+            query(FIELD_MANAGER, true),
             "fieldManager=zeabur&fieldValidation=Strict&dryRun=All"
         );
-        assert_eq!(query(false), "fieldManager=zeabur&fieldValidation=Strict");
+        assert_eq!(
+            query("zeabur-catalog", false),
+            "fieldManager=zeabur-catalog&fieldValidation=Strict"
+        );
         let params = patch_params(true);
         assert_eq!(params.field_manager.as_deref(), Some("zeabur"));
         assert_eq!(
@@ -202,6 +207,7 @@ mod tests {
         assert!(!patch_params(false).dry_run);
         let created = create(
             "/api/v1/namespaces/shop/configmaps",
+            FIELD_MANAGER,
             &serde_json::json!({}),
             true,
         )

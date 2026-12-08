@@ -535,14 +535,14 @@ mod tests {
             .find(|o| o.target.plural == "serviceaccounts")
             .expect("a ServiceAccount");
         assert_eq!(account.target.name, "default");
-        let Write::Create { body } = &account.write else {
+        let Write::Create { body, .. } = &account.write else {
             panic!("the account is created");
         };
         assert_eq!(body["automountServiceAccountToken"], false);
         let object = &plan.objects[0];
         assert_eq!(object.target.plural, "namespaces");
         assert!(!object.target.namespaced());
-        let Write::Create { body } = &object.write else {
+        let Write::Create { body, .. } = &object.write else {
             panic!("a new Namespace is created");
         };
         assert_eq!(
@@ -560,7 +560,7 @@ mod tests {
         );
         assert_eq!(object.target.plural, "namespaces");
         let unnamed = create("my-app", None, Some(" ")).unwrap();
-        let Write::Create { body } = &unnamed.objects[0].write else {
+        let Write::Create { body, .. } = &unnamed.objects[0].write else {
             panic!("a new Namespace is created");
         };
         assert!(body["metadata"].get("annotations").is_none(), "{body}");
@@ -590,7 +590,7 @@ mod tests {
             .iter()
             .find(|o| o.target.plural == "networkpolicies")
             .expect("a NetworkPolicy");
-        let Write::Create { body } = &policy.write else {
+        let Write::Create { body, .. } = &policy.write else {
             panic!("the policy is created");
         };
         assert_eq!(

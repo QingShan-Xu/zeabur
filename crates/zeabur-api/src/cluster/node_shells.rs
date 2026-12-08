@@ -475,7 +475,7 @@ fn out_of_scope(write: &ClusterWrite, person: &str) -> Option<&'static str> {
     }
     if target.is("", "pods") && target.namespace == NAMESPACE {
         return match &write.write {
-            Write::Create { body } => {
+            Write::Create { body, .. } => {
                 let opened = serde_json::from_value::<Pod>(body.clone())
                     .is_ok_and(|pod| shell::is_opened_by(&pod, person));
                 (!opened).then_some("the pod is not a node shell of the person who applies")
@@ -531,7 +531,7 @@ pub(crate) async fn apply(
             "A node shell plan writes exactly one pod.",
         )));
     };
-    let node = if let Write::Create { body } = &pod.write {
+    let node = if let Write::Create { body, .. } = &pod.write {
         body.pointer("/spec/nodeName")
             .and_then(Value::as_str)
             .unwrap_or_default()
@@ -710,7 +710,7 @@ mod tests {
     #[test]
     fn a_missing_namespace_is_created_and_one_without_the_label_is_patched() {
         let created = namespace_write(None).unwrap();
-        let Write::Create { body } = &created.write else {
+        let Write::Create { body, .. } = &created.write else {
             panic!("{created:?}")
         };
         assert_eq!(

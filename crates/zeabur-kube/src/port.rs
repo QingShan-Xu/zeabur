@@ -712,6 +712,13 @@ pub enum WriteBody {
     /// A new object, `apiVersion`, `kind` and `metadata` included, created with `POST` to its
     /// collection; refused (`409 AlreadyExists`) when one of that name exists.
     Create(WireJson),
+    /// A creation as [`WriteBody::Create`], as another field manager.
+    CreateAs {
+        /// The field manager.
+        field_manager: &'static str,
+        /// The object.
+        object: WireJson,
+    },
     /// An RFC 6902 JSON Patch, an array of operations [rfc6902]; its `test` operations make it
     /// all-or-nothing against what was read.
     ///

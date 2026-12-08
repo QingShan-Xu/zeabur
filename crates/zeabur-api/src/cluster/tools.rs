@@ -72,7 +72,7 @@ struct Computed {
 impl Computed {
     /// The pod's creation; none when a running pod is used.
     fn writes(&self) -> Vec<ClusterWrite> {
-        let Some(Write::Create { body }) = self.plan.objects.first().map(|o| &o.write) else {
+        let Some(Write::Create { body, .. }) = self.plan.objects.first().map(|o| &o.write) else {
             return Vec::new();
         };
         let target = WriteTarget {

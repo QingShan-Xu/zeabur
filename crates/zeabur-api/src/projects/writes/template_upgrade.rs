@@ -1,0 +1,306 @@
+//! The plan of an `upgradeTemplate` change: a server-side apply of the template's new render as
+//! `zeabur-catalog`, the manager the template's install wrote it as.
+//!
+//! A field that another manager owns with another value is one the person changed, in Zeabur or
+//! with `kubectl`: the non-forced dry run of the apply names each in a `409 Conflict`
+//! [ssa-conflicts]. The plan keeps the person's value: the field is left out of the apply. A field
+//! the change lists in `take` gets the template's value: the apply is forced. A field only
+//! `zeabur-catalog` owns that the new render leaves out is removed by the apply
+//! [ssa-removal].
+//!
+//! The generated Secrets keep their values: the apply sends only their metadata, and a new value
+//! for a key the new revision generates and the Secret lacks.
+//!
+//! [ssa-conflicts]: https://kubernetes.io/docs/reference/using-api/server-side-apply/#conflicts
+//! [ssa-removal]: https://kubernetes.io/docs/reference/using-api/server-side-apply/#field-management
+
+use std::collections::BTreeMap;
+
+#[expect(
+    clippy::disallowed_types,
+    reason = "templates render objects of any kind"
+)]
+use serde_json::{Value, json};
+use zeabur_catalog::{Catalog, RenderOptions, Template};
+use zeabur_core::problem::{Kind, Problem};
+use zeabur_kube::k8s_openapi::Resource as _;
+use zeabur_kube::k8s_openapi::api::core::v1::Secret;
+use zeabur_kube::{Cluster, ClusterExt as _, DynamicObject, ObjectTarget, WriteBody, WriteRequest};
+use zeabur_model::kernel::names::CATALOG_FIELD_MANAGER;
+use zeabur_plan::{
+    Change, FILLED_AT_APPLY, FieldManager, Fill, Plan, PlanRequest, PlannedObject, Random,
+    RandomEncoding, ServedKind, Target, TemplateUpgrade, Write,
+};
+
+use super::creations::served_kind;
+use crate::conflicts::{conflicts, remove_field};
+use crate::error::ApiError;
+use crate::projects::templates;
+
+/// The plan of `request`'s one `upgradeTemplate` change in `project`.
+///
+/// # Errors
+///
+/// What [`templates`] refuses for the template, its domain and inputs; `400` for a rendered kind
+/// the cluster does not serve or one outside the namespace; what kube-apiserver answers the reads
+/// and the dry runs.
+pub(super) async fn compute(
+    cluster: &dyn Cluster,
+    catalog: &Catalog,
+    cluster_issuer: Option<&str>,
+    project: &str,
+    request: &PlanRequest,
+) -> Result<Plan, ApiError> {
+    let Some(Change::UpgradeTemplate(upgrade)) = request.changes.first() else {
+        return Err(ApiError::from(Problem::new(
+            Kind::BadRequest,
+            "A template's upgrade is planned on its own.",
+        )));
+    };
+    let options = RenderOptions {
+        namespace: project,
+        domain: upgrade.domain.as_deref(),
+        cluster_issuer,
+        inputs: &upgrade.inputs,
+    };
+    let template = catalog
+        .template(&upgrade.template)
+        .map_err(|e| templates::problem(&e, 0, &upgrade.template))?;
+    let mut objects = catalog
+        .render(&upgrade.template, &options)
+        .map_err(|e| templates::problem(&e, 0, &upgrade.template))?;
+    let served: Vec<ServedKind> = cluster
+        .served_resources()
+        .await
+        .map_err(|e| ApiError::from(e.into_problem("the cluster's APIs")))?
+        .iter()
+        .map(served_kind)
+        .collect();
+    let mut planned = Vec::new();
+    for (name, keys) in template.generated_inputs() {
+        let target = target_of(&served, project, "v1", Secret::KIND, name)?;
+        let found = read(cluster, &target).await?;
+        let missing: BTreeMap<String, Random> = keys
+            .into_iter()
+            .filter(|(key, _)| !holds_key(found.as_ref(), key))
+            .map(|(key, how)| (key.to_owned(), random(how)))
+            .collect();
+        let body = generated_secret(&template, &options, project, name, &missing);
+        let fill = (!missing.is_empty()).then_some(Fill::Random { values: missing });
+        planned.push(plan_object(cluster, upgrade, target, found, body, fill).await?);
+    }
+    for object in &mut objects {
+        let api_version = text(object, "/apiVersion");
+        let kind = text(object, "/kind");
+        let name = text(object, "/metadata/name");
+        let target = target_of(&served, project, &api_version, &kind, &name)?;
+        if let Some(metadata) = object.get_mut("metadata").and_then(Value::as_object_mut) {
+            metadata.insert("namespace".to_owned(), json!(project));
+        }
+        let found = read(cluster, &target).await?;
+        let body = std::mem::take(object);
+        planned.push(plan_object(cluster, upgrade, target, found, body, None).await?);
+    }
+    Ok(Plan {
+        objects: planned,
+        impact: Vec::new(),
+        warnings: Vec::new(),
+    })
+}
+
+/// The planned apply of `body` to `target`, which is `found` now: the fields `upgrade` does not
+/// take over are left out, and the write is forced when it takes any.
+#[expect(
+    clippy::disallowed_types,
+    reason = "templates render objects of any kind"
+)]
+async fn plan_object(
+    cluster: &dyn Cluster,
+    upgrade: &TemplateUpgrade,
+    target: ObjectTarget,
+    found: Option<DynamicObject>,
+    mut body: Value,
+    fill: Option<Fill>,
+) -> Result<PlannedObject, ApiError> {
+    let conflicts = if found.is_some() {
+        let object: DynamicObject = serde_json::from_value(body.clone()).map_err(internal)?;
+        conflicts(
+            cluster,
+            &target,
+            CATALOG_FIELD_MANAGER,
+            &object,
+            found.as_ref(),
+        )
+        .await?
+    } else {
+        Vec::new()
+    };
+    let taken: Vec<&String> = upgrade
+        .take
+        .iter()
+        .filter(|t| {
+            t.kind == target.kind
+                && t.name == target.name
+                && t.namespace.as_deref().is_none_or(|n| n == target.namespace)
+        })
+        .flat_map(|t| &t.fields)
+        .collect();
+    let mut take = Vec::new();
+    for conflict in &conflicts {
+        if taken.contains(&&conflict.field) {
+            take.push(conflict.field.clone());
+        } else {
+            remove_field(&mut body, &conflict.field);
+        }
+    }
+    let after = dry_run(cluster, &target, &body, !take.is_empty()).await?;
+    let before = found
+        .map(|f| serde_json::to_value(f).map_err(internal))
+        .transpose()?;
+    Ok(zeabur_plan::applied(
+        Target {
+            api_version: target.api_version,
+            kind: target.kind,
+            plural: target.plural,
+            name: target.name,
+        },
+        before.as_ref(),
+        after,
+        Write::Apply {
+            body,
+            field_manager: FieldManager::Catalog,
+            take,
+        },
+        fill,
+        conflicts,
+    ))
+}
+
+/// The object as the apply of `body` as `zeabur-catalog` would leave it, from its dry run.
+#[expect(
+    clippy::disallowed_types,
+    reason = "templates render objects of any kind"
+)]
+async fn dry_run(
+    cluster: &dyn Cluster,
+    target: &ObjectTarget,
+    body: &Value,
+    force: bool,
+) -> Result<Value, ApiError> {
+    let write = WriteRequest {
+        target: target.clone(),
+        body: WriteBody::ApplyAs {
+            field_manager: CATALOG_FIELD_MANAGER,
+            object: body.clone(),
+            force,
+        },
+        dry_run: true,
+    };
+    let written = cluster
+        .write(&write)
+        .await
+        .map_err(|e| ApiError::from(e.into_problem(&format!("{} {}", target.kind, target.name))))?;
+    Ok(written.object.unwrap_or_else(|| body.clone()))
+}
+
+/// The apply of a generated Secret: its labels and annotations, and a stand-in for each key of
+/// `missing`, which the apply fills in.
+#[expect(
+    clippy::disallowed_types,
+    reason = "templates render objects of any kind"
+)]
+fn generated_secret(
+    template: &Template,
+    options: &RenderOptions<'_>,
+    project: &str,
+    name: &str,
+    missing: &BTreeMap<String, Random>,
+) -> Value {
+    let mut body = json!({
+        "apiVersion": "v1",
+        "kind": Secret::KIND,
+        "metadata": {"name": name, "namespace": project, "labels": template.labels},
+        "type": "Opaque",
+    });
+    zeabur_catalog::templates::annotate(&mut body, &template.annotations(options));
+    if !missing.is_empty()
+        && let Some(fields) = body.as_object_mut()
+    {
+        let values: serde_json::Map<String, Value> = missing
+            .keys()
+            .map(|key| (key.clone(), json!(FILLED_AT_APPLY)))
+            .collect();
+        fields.insert("stringData".to_owned(), Value::Object(values));
+    }
+    body
+}
+
+/// Whether the Secret `found` holds `key`.
+fn holds_key(found: Option<&DynamicObject>, key: &str) -> bool {
+    found
+        .and_then(|f| f.data.get("data"))
+        .and_then(|data| data.get(key))
+        .is_some()
+}
+
+fn random(how: zeabur_catalog::Generated) -> Random {
+    Random {
+        bytes: how.bytes,
+        encoding: match how.encoding {
+            zeabur_catalog::Encoding::Base64url => RandomEncoding::Base64url,
+            zeabur_catalog::Encoding::Hex => RandomEncoding::Hex,
+        },
+    }
+}
+
+/// The object `name` of `kind` in `project`, refused when the cluster does not serve the kind or
+/// it is not namespaced.
+fn target_of(
+    served: &[ServedKind],
+    project: &str,
+    api_version: &str,
+    kind: &str,
+    name: &str,
+) -> Result<ObjectTarget, ApiError> {
+    match zeabur_plan::resolve(served, api_version, kind) {
+        Some((plural, true)) => Ok(ObjectTarget {
+            api_version: api_version.to_owned(),
+            kind: kind.to_owned(),
+            plural,
+            namespace: project.to_owned(),
+            name: name.to_owned(),
+        }),
+        Some((_, false)) => Err(ApiError::from(Problem::new(
+            Kind::BadRequest,
+            format!("The template renders {kind} {name}, which is not in a namespace."),
+        ))),
+        None => Err(ApiError::from(Problem::new(
+            Kind::BadRequest,
+            format!("The cluster does not serve {api_version} {kind}, which the template renders."),
+        ))),
+    }
+}
+
+async fn read(cluster: &dyn Cluster, target: &ObjectTarget) -> Result<Option<DynamicObject>, ApiError> {
+    cluster
+        .find_object(&target.resource(), target.namespace(), &target.name)
+        .await
+        .map_err(|e| ApiError::from(e.into_problem(&format!("{} {}", target.kind, target.name))))
+}
+
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_methods,
+    reason = "templates render objects of any kind"
+)]
+fn text(object: &Value, pointer: &str) -> String {
+    object
+        .pointer(pointer)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn internal(e: serde_json::Error) -> ApiError {
+    ApiError::from(Problem::new(Kind::Internal, e.to_string()))
+}

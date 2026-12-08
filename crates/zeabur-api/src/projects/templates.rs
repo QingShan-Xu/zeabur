@@ -7,19 +7,26 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Deserialize;
+use axum::extract::State;
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 #[expect(
     clippy::disallowed_types,
     reason = "templates render objects of any kind"
 )]
 use serde_json::Value;
+use zeabur_catalog::templates::{
+    DOMAIN_ANNOTATION, INPUTS_ANNOTATION, REVISION_ANNOTATION, TEMPLATE_LABEL,
+};
 use zeabur_catalog::{Catalog, Encoding, RenderError, RenderOptions, Template};
 use zeabur_core::problem::{Kind, Problem, ProblemAt};
 use zeabur_kube::k8s_openapi::api::core::v1::{ConfigMap, Secret};
 use zeabur_kube::k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use zeabur_plan::{Change, ErrorPageHtml, PlanRequest, Random, RandomEncoding, Warning};
 
-use crate::error::ApiError;
+use crate::error::{ApiError, Problems, project_read, read_problem};
+use crate::extract::{Json, Path};
+use crate::handlers::{AppState, Person};
 
 /// The template a `pageServer` change deploys.
 pub(crate) const PAGE_SERVER_TEMPLATE: &str = "error-pages";
@@ -28,6 +35,9 @@ pub(crate) const PAGE_SERVER_TEMPLATE: &str = "error-pages";
 #[derive(Debug)]
 pub(crate) struct Opened {
     pub(crate) request: PlanRequest,
+    /// The changes of `request` that create a template's objects, which the template's field
+    /// manager writes.
+    pub(crate) from_templates: BTreeSet<usize>,
     /// Each template that runs on some architectures only.
     pub(crate) placements: Vec<Placement>,
 }
@@ -102,12 +112,15 @@ pub(crate) fn open(
     {
         return Ok(Opened {
             request,
+            from_templates: BTreeSet::new(),
             placements: Vec::new(),
         });
     }
     let mut changes = Vec::with_capacity(request.changes.len());
     let mut placements = Vec::new();
+    let mut from_templates = BTreeSet::new();
     for (index, change) in request.changes.into_iter().enumerate() {
+        let first = changes.len();
         let objects = if let Change::Template(template) = &change {
             let inputs = &template.inputs;
             let objects = render(
@@ -125,7 +138,13 @@ pub(crate) fn open(
             let offered = catalog
                 .template(&template.template)
                 .map_err(|e| problem(&e, index, &template.template))?;
-            changes.extend(generated_secrets(&offered)?);
+            let annotations = offered.annotations(&RenderOptions {
+                namespace,
+                domain: template.domain.as_deref(),
+                cluster_issuer,
+                inputs,
+            });
+            changes.extend(generated_secrets(&offered, &annotations)?);
             if !architectures.is_empty() {
                 placements.push(Placement {
                     template: template.template.clone(),
@@ -168,24 +187,30 @@ pub(crate) fn open(
                 generate: BTreeMap::new(),
             });
         }
+        if matches!(change, Change::Template(_)) {
+            from_templates.extend(first..changes.len());
+        }
     }
     Ok(Opened {
         request: PlanRequest { changes },
+        from_templates,
         placements,
     })
 }
 
-/// Checks each `template` change against the form it came from: `409` when the template's
+/// Checks each `template` and `upgradeTemplate` change against the form it came from: `409` when the template's
 /// revision is not the one the form was built from.
 pub(crate) fn check_forms(catalog: &Catalog, request: &PlanRequest) -> Result<(), ApiError> {
     for (index, change) in request.changes.iter().enumerate() {
-        let Change::Template(change) = change else {
-            continue;
+        let (id, revision) = match change {
+            Change::Template(change) => (&change.template, &change.revision),
+            Change::UpgradeTemplate(change) => (&change.template, &change.revision),
+            _ => continue,
         };
         let template = catalog
-            .template(&change.template)
-            .map_err(|e| problem(&e, index, &change.template))?;
-        if template.revision != change.revision {
+            .template(id)
+            .map_err(|e| problem(&e, index, id))?;
+        if &template.revision != revision {
             return Err(at(
                 index,
                 Problem::new(
@@ -199,8 +224,11 @@ pub(crate) fn check_forms(catalog: &Catalog, request: &PlanRequest) -> Result<()
 }
 
 /// A create of a Secret for each name the generated inputs of `template` share, with the
-/// template's labels. The apply makes the values.
-fn generated_secrets(template: &Template) -> Result<Vec<Change>, ApiError> {
+/// template's labels and the install's `annotations`. The apply makes the values.
+fn generated_secrets(
+    template: &Template,
+    annotations: &BTreeMap<String, String>,
+) -> Result<Vec<Change>, ApiError> {
     template
         .generated_inputs()
         .into_iter()
@@ -209,6 +237,7 @@ fn generated_secrets(template: &Template) -> Result<Vec<Change>, ApiError> {
                 metadata: ObjectMeta {
                     name: Some(name.to_owned()),
                     labels: Some(template.labels.clone()),
+                    annotations: Some(annotations.clone()),
                     ..ObjectMeta::default()
                 },
                 type_: Some("Opaque".to_owned()),
@@ -278,7 +307,7 @@ fn render(
     )
 }
 
-fn problem(error: &RenderError, change: usize, template: &str) -> ApiError {
+pub(crate) fn problem(error: &RenderError, change: usize, template: &str) -> ApiError {
     let kind = match error {
         RenderError::UnknownTemplate(_) => Kind::NotFound,
         RenderError::Broken { .. } => Kind::Internal,
@@ -317,6 +346,70 @@ fn problem(error: &RenderError, change: usize, template: &str) -> ApiError {
         }),
         ..Problem::new(kind, detail)
     })
+}
+
+/// The templates of Zeabur Catalog deployed in a project.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DeployedTemplates {
+    /// By template id.
+    pub items: Vec<DeployedTemplate>,
+}
+
+/// A template deployed in a project, with what its install was given: the form of its upgrade
+/// starts with these values.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DeployedTemplate {
+    /// The template's id (`miniflux`).
+    pub template: String,
+    /// The template's `revision` it was rendered from; absent for an install that does not
+    /// record it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    /// The domain it was given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
+    /// The values of the inputs it was given that are not generated, by name.
+    pub inputs: BTreeMap<String, String>,
+}
+
+/// The templates deployed in a project, read from the annotations of their workloads.
+#[utoipa::path(get, path = "/api/v1/projects/{project}/templates", tag = "projects",
+    operation_id = "getDeployedTemplates",
+    params(("project" = crate::rules::ProjectName, Path, description = "The project's namespace")),
+    responses((status = 200, body = DeployedTemplates), Problems<404>))]
+pub(crate) async fn deployed(
+    State(state): State<AppState>,
+    Person(cluster): Person,
+    Path(project): Path<String>,
+) -> Result<Json<DeployedTemplates>, ApiError> {
+    let objects = cluster
+        .namespace_workloads(&project)
+        .await
+        .map_err(|e| read_problem(e, &format!("project {project}"), project_read(&project)))?;
+    let (snapshot, _) = super::snapshot(objects, (state.clock)());
+    let mut items = BTreeMap::new();
+    for workload in zeabur_graph::workloads(&snapshot) {
+        let meta = workload.meta();
+        let Some(template) = meta.labels.as_ref().and_then(|l| l.get(TEMPLATE_LABEL)) else {
+            continue;
+        };
+        let annotation = |key: &str| meta.annotations.as_ref().and_then(|a| a.get(key)).cloned();
+        items
+            .entry(template.clone())
+            .or_insert_with(|| DeployedTemplate {
+                template: template.clone(),
+                revision: annotation(REVISION_ANNOTATION),
+                domain: annotation(DOMAIN_ANNOTATION),
+                inputs: annotation(INPUTS_ANNOTATION)
+                    .and_then(|i| serde_json::from_str(&i).ok())
+                    .unwrap_or_default(),
+            });
+    }
+    Ok(Json(DeployedTemplates {
+        items: items.into_values().collect(),
+    }))
 }
 
 /// Writes `pages` into `object` when it is the page server's ConfigMap of pages. `object` is a
@@ -526,7 +619,7 @@ mod tests {
             .objects
             .into_iter()
             .map(|o| {
-                let zeabur_plan::Write::Create { body } = o.write else {
+                let zeabur_plan::Write::Create { body, .. } = o.write else {
                     panic!("not a create: {:?}", o.target);
                 };
                 (key(&body), body)
