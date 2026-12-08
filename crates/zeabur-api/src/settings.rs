@@ -592,7 +592,7 @@ pub(crate) mod store {
             return Ok(());
         };
         let verb = match &body {
-            WriteBody::Create(_) | WriteBody::CreateAs { .. } => "create",
+            WriteBody::Create(_) => "create",
             WriteBody::JsonPatch(_)
             | WriteBody::MergePatch(_)
             | WriteBody::Apply(_)

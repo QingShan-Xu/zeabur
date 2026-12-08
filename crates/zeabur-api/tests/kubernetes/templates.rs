@@ -68,6 +68,16 @@ async fn an_upgrade_keeps_a_changed_container_field_and_removes_a_dropped_one() 
     let deployments = Api::<Deployment>::namespaced(sandbox.admin().clone(), &ns);
 
     let installed = planned_and_applied(&app, &ns, change("template")).await;
+    // The install is an apply, so the upgrade's apply owns what it wrote.
+    let deployed = deployments.get(TEMPLATE).await.unwrap();
+    let managers = deployed.metadata.managed_fields.unwrap_or_default();
+    assert!(
+        managers.iter().any(|m| {
+            m.manager.as_deref() == Some("zeabur-catalog")
+                && m.operation.as_deref() == Some("Apply")
+        }),
+        "{managers:?}"
+    );
 
     // An older revision set a field the new render leaves out: the install's body and one more
     // annotation, written as `zeabur-catalog`.

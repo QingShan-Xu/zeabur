@@ -199,15 +199,7 @@ impl Computed {
         let after_yaml = yaml(&body);
         self.writes.push(ClusterWrite {
             after_yaml,
-            ..ClusterWrite::new(
-                target,
-                Write::Create {
-                    body,
-                    field_manager: zeabur_plan::FieldManager::Zeabur,
-                },
-                None,
-                None,
-            )
+            ..ClusterWrite::new(target, Write::Create { body }, None, None)
         });
     }
 
@@ -955,7 +947,7 @@ fn out_of_scope(
     reason = "a plan write carries the raw object of any kind"
 )]
 fn binds_alone(write: &ClusterWrite, holder: &Holder, roles: &[&str]) -> bool {
-    let Write::Create { body, .. } = &write.write else {
+    let Write::Create { body } = &write.write else {
         return false;
     };
     let subjects = body
@@ -986,7 +978,7 @@ fn is_token_request(write: &ClusterWrite) -> bool {
     reason = "a plan write carries the raw object of any kind"
 )]
 fn invites(write: &ClusterWrite, username: &str) -> bool {
-    let Write::Create { body, .. } = &write.write else {
+    let Write::Create { body } = &write.write else {
         return false;
     };
     let owners = body
@@ -1008,7 +1000,7 @@ fn invites(write: &ClusterWrite, username: &str) -> bool {
     reason = "a plan write carries the raw object of any kind"
 )]
 fn owner_uid(write: &ClusterWrite) -> Option<&str> {
-    let Write::Create { body, .. } = &write.write else {
+    let Write::Create { body } = &write.write else {
         return None;
     };
     body.pointer("/metadata/ownerReferences/0/uid")
@@ -1148,7 +1140,7 @@ pub(crate) async fn apply(
         .position(|w| owner_uid(w) == Some(FILLED_AT_APPLY))
         .map_or_else(Vec::new, |at| writes.split_off(at));
     send(cluster, &writes).await?;
-    if let Some(Write::Create { body, .. }) = later.first_mut().map(|w| &mut w.write) {
+    if let Some(Write::Create { body }) = later.first_mut().map(|w| &mut w.write) {
         let user = user_object(cluster, namespace, username_of(&change))
             .await?
             .ok_or_else(|| {
@@ -1238,7 +1230,7 @@ async fn api_token_account(cluster: &dyn Cluster, name: &str) -> Result<(), ApiE
     reason = "a plan write carries the raw object of any kind"
 )]
 fn requested_token(request: &ClusterWrite) -> Result<(&str, i64), ApiError> {
-    let Write::Create { body, .. } = &request.write else {
+    let Write::Create { body } = &request.write else {
         return Err(bad("A token request must be a create."));
     };
     let seconds = body
@@ -1518,7 +1510,7 @@ mod tests {
         moved.target.namespace = "other".to_owned();
         assert!(out_of_scope("ns", &invite, &moved).is_some());
         let mut for_another = invitation.clone();
-        if let Write::Create { body, .. } = &mut for_another.write {
+        if let Write::Create { body } = &mut for_another.write {
             body["spec"]["user"] = json!("bob");
         }
         assert!(out_of_scope("ns", &invite, &for_another).is_some());

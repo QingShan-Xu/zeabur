@@ -642,10 +642,7 @@ mod tests {
     }
 
     fn create() -> Write {
-        Write::Create {
-            body: json!({}),
-            field_manager: zeabur_plan::FieldManager::Zeabur,
-        }
+        Write::Create { body: json!({}) }
     }
 
     fn plan_of(objects: Vec<PlannedObject>) -> Plan {

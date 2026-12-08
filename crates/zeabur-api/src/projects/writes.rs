@@ -473,10 +473,14 @@ pub(crate) async fn plan(
     )
     .await?;
     for object in &mut plan.objects {
-        if let Write::Create { field_manager, .. } = &mut object.write
+        if let Write::Create { body } = &object.write
             && object.change.is_some_and(|c| from_templates.contains(&c))
         {
-            *field_manager = FieldManager::Catalog;
+            object.write = Write::Apply {
+                body: body.clone(),
+                field_manager: FieldManager::Catalog,
+                take: Vec::new(),
+            };
         }
     }
     if creations::creates(&opened) {

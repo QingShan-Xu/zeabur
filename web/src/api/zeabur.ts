@@ -2164,15 +2164,15 @@ export const FieldManager = {
 
 /**
  * How a planned write changes its object: a new object is created whole, an existing one is
- * patched or deleted. Creations and patches go as the field manager `zeabur`, unless a create or
+ * patched or deleted.
+ *
+ * Creations and patches go as the field manager `zeabur`, unless a create or
  * an apply names another.
  */
 export type PlannedWrite =
   | {
       /** The object, `apiVersion`, `kind` and `metadata` included. */
       body: { [key: string]: unknown }
-      /** The field manager; `zeabur` when left out. */
-      fieldManager?: FieldManager
       type: "create"
     }
   | {

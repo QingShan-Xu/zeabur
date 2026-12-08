@@ -141,15 +141,7 @@ impl ClusterWrite {
         reason = "a plan write carries the raw object of any kind"
     )]
     pub fn create(target: WriteTarget, body: Value, shown: &Value) -> Self {
-        Self::new(
-            target,
-            Write::Create {
-                body,
-                field_manager: FieldManager::Zeabur,
-            },
-            None,
-            Some(shown),
-        )
+        Self::new(target, Write::Create { body }, None, Some(shown))
     }
 
     /// A deletion of `target`, made only if it still has `meta`'s uid and resourceVersion.
@@ -186,17 +178,7 @@ pub fn yaml(object: &Value) -> Option<String> {
 #[must_use]
 pub(crate) fn body(write: &Write) -> WriteBody {
     match write {
-        Write::Create {
-            body,
-            field_manager: FieldManager::Zeabur,
-        } => WriteBody::Create(body.clone()),
-        Write::Create {
-            body,
-            field_manager,
-        } => WriteBody::CreateAs {
-            field_manager: field_manager.name(),
-            object: body.clone(),
-        },
+        Write::Create { body } => WriteBody::Create(body.clone()),
         Write::Patch { operations } => WriteBody::JsonPatch(Value::Array(operations.clone())),
         Write::MergePatch { body } => WriteBody::MergePatch(body.clone()),
         Write::Apply {
@@ -329,7 +311,7 @@ async fn write_once(
 /// The verb kube-apiserver checks for `body`.
 const fn verb(body: &WriteBody) -> &'static str {
     match body {
-        WriteBody::Create(_) | WriteBody::CreateAs { .. } => "create",
+        WriteBody::Create(_) => "create",
         WriteBody::Delete(_) => "delete",
         WriteBody::JsonPatch(_)
         | WriteBody::MergePatch(_)

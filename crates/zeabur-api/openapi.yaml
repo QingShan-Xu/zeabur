@@ -17623,9 +17623,6 @@ components:
           body:
             type: object
             description: The object, `apiVersion`, `kind` and `metadata` included.
-          fieldManager:
-            $ref: "#/components/schemas/FieldManager"
-            description: The field manager; `zeabur` when left out.
           type:
             type: string
             enum:
@@ -17742,7 +17739,9 @@ components:
             - ephemeralContainers
       description: |-
         How a planned write changes its object: a new object is created whole, an existing one is
-        patched or deleted. Creations and patches go as the field manager `zeabur`, unless a create or
+        patched or deleted.
+
+        Creations and patches go as the field manager `zeabur`, unless a create or
         an apply names another.
     PodCause:
       type: string

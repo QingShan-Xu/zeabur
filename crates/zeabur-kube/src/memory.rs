@@ -1632,10 +1632,7 @@ impl Cluster for MemoryCluster {
                 && target.kind != "Namespace"
                 && matches!(
                     request.body,
-                    WriteBody::Create(_)
-                        | WriteBody::CreateAs { .. }
-                        | WriteBody::Apply(_)
-                        | WriteBody::ApplyAs { .. }
+                    WriteBody::Create(_) | WriteBody::Apply(_) | WriteBody::ApplyAs { .. }
                 )
                 && !state
                     .namespaces
@@ -1698,7 +1695,7 @@ impl Cluster for MemoryCluster {
             }
             let mut object = match (&request.body, &current) {
                 (WriteBody::Delete(_), _) => return Err(not_applied()),
-                (WriteBody::Create(_) | WriteBody::CreateAs { .. }, Some(_)) => {
+                (WriteBody::Create(_), Some(_)) => {
                     return Err(ClusterError::Status(Status::new(
                         409,
                         "AlreadyExists",
@@ -1707,7 +1704,6 @@ impl Cluster for MemoryCluster {
                 }
                 (
                     WriteBody::Create(body)
-                    | WriteBody::CreateAs { object: body, .. }
                     | WriteBody::Apply(body)
                     | WriteBody::ApplyAs { object: body, .. },
                     None,
@@ -1752,10 +1748,6 @@ impl Cluster for MemoryCluster {
                 field_manager,
                 object: body,
                 ..
-            }
-            | WriteBody::CreateAs {
-                field_manager,
-                object: body,
             } = &request.body
             {
                 own(&mut object, field_manager, body);
@@ -2021,11 +2013,7 @@ where
 /// Puts `object` in `items` in place of the object called `name`, or after the others.
 /// A `POST` of a Namespace, which kube-apiserver authorises cluster-wide.
 fn creates_namespace(request: &WriteRequest) -> bool {
-    request.target.kind == "Namespace"
-        && matches!(
-            request.body,
-            WriteBody::Create(_) | WriteBody::CreateAs { .. }
-        )
+    request.target.kind == "Namespace" && matches!(request.body, WriteBody::Create(_))
 }
 
 /// Edge: objects are stored as the JSON of any kind.

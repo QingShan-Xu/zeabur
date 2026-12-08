@@ -1434,8 +1434,8 @@ pub enum FieldManager {
     #[default]
     #[serde(rename = "zeabur")]
     Zeabur,
-    /// `zeabur-catalog`: the objects of a Zeabur Catalog template, when they are created and
-    /// when the template is upgraded.
+    /// `zeabur-catalog`: the server-side applies of a Zeabur Catalog template's objects, when
+    /// they are created and when the template is upgraded.
     #[serde(rename = "zeabur-catalog")]
     Catalog,
 }
@@ -1477,9 +1477,6 @@ pub enum Write {
         /// The object, `apiVersion`, `kind` and `metadata` included.
         #[cfg_attr(feature = "openapi", schema(value_type = Object))]
         body: RawObject,
-        /// The field manager; `zeabur` when left out.
-        #[serde(default, skip_serializing_if = "FieldManager::is_zeabur")]
-        field_manager: FieldManager,
     },
     /// An RFC 6902 JSON Patch whose first operation tests `metadata.generation` (or, for an
     /// object without one, `metadata.resourceVersion`), and whose

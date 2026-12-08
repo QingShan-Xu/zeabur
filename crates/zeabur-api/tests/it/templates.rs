@@ -139,7 +139,7 @@ mod tests {
         let password = cluster
             .inspect(|s| {
                 s.writes.iter().find_map(|w| {
-                    let WriteBody::CreateAs { object: body, .. } = &w.body else {
+                    let WriteBody::ApplyAs { object: body, .. } = &w.body else {
                         return None;
                     };
                     if body["metadata"]["name"] != "miniflux-secrets" {
@@ -186,10 +186,11 @@ mod tests {
                 s.writes
                     .iter()
                     .filter_map(|w| {
-                        // A template's objects are written as its own field manager.
-                        if let WriteBody::CreateAs {
+                        // A template's objects are applied as its own field manager.
+                        if let WriteBody::ApplyAs {
                             object,
                             field_manager: "zeabur-catalog",
+                            force: false,
                         } = &w.body
                         {
                             Some(object.clone())
