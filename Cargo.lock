@@ -3674,7 +3674,7 @@ dependencies = [
 [[package]]
 name = "zeabur-catalog-format"
 version = "0.5.6"
-source = "git+https://github.com/zeabur-oss/catalog?rev=1cb22a82989f1441be2a99c30e0506c3ce8ecd2d#1cb22a82989f1441be2a99c30e0506c3ce8ecd2d"
+source = "git+https://github.com/zeabur-oss/catalog?rev=19dff99925a1946ed9c153e3a170a2837a3c4649#19dff99925a1946ed9c153e3a170a2837a3c4649"
 dependencies = [
  "json-patch 4.2.0",
  "regex",

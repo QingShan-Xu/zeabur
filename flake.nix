@@ -12,7 +12,7 @@
     # tests that read its conformance cases, its API and its bundle, and for the chart corpus.
     # Zeabur reads the catalog only from its API.
     catalog = {
-      url = "github:zeabur-oss/catalog/1cb22a82989f1441be2a99c30e0506c3ce8ecd2d";
+      url = "github:zeabur-oss/catalog/19dff99925a1946ed9c153e3a170a2837a3c4649";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.oss.follows = "oss";
     };
